@@ -997,14 +997,117 @@
       const musicIconOn = document.getElementById('musicIconOn');
       const musicIconOff = document.getElementById('musicIconOff');
 
+      // iOS Safari/微信 WKWebView：把网页音频声明为媒体播放（走蓝牙、忽略侧边静音键）
+      function configureAudioSession() {
+        try {
+          if ('audioSession' in navigator && navigator.audioSession) {
+            navigator.audioSession.type = 'playback';
+          }
+        } catch (err) {
+          console.warn('[audio] 设置 iOS audioSession 失败:', err);
+        }
+      }
+      configureAudioSession();
+
+      // 内联静音 WAV（1 采样，无外部请求）：媒体通道保活，让 iOS/安卓 WebView 与蓝牙耳机接管音频输出
+      const SILENT_WAV_DATA_URI = 'data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==';
+      const silentAudio = document.createElement('audio');
+      silentAudio.setAttribute('playsinline', '');
+      silentAudio.setAttribute('webkit-playsinline', '');
+      silentAudio.setAttribute('aria-hidden', 'true');
+      silentAudio.playsInline = true;
+      silentAudio.loop = true;
+      silentAudio.preload = 'auto';
+      silentAudio.src = SILENT_WAV_DATA_URI;
+      silentAudio.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
+      document.body.appendChild(silentAudio);
+
+      function startSilentAudio() {
+        if (!isMusicPlaying) return;
+        try {
+          silentAudio.muted = false;
+          const playPromise = silentAudio.play();
+          if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.catch((err) => console.warn('[audio] 静音保活 <audio> 播放失败:', err));
+          }
+        } catch (err) {
+          console.warn('[audio] 静音保活 <audio> 调用失败:', err);
+        }
+      }
+
+      function stopSilentAudio() {
+        try {
+          silentAudio.pause();
+        } catch (err) {
+          console.warn('[audio] 暂停静音保活 <audio> 失败:', err);
+        }
+      }
+
       function ensureAudioCtx() {
+        configureAudioSession();
         if (!audioCtx) {
           const Ctx = window.AudioContext || window.webkitAudioContext;
-          if (Ctx) audioCtx = new Ctx();
+          if (!Ctx) {
+            console.error('[audio] 当前浏览器不支持 Web Audio API（找不到 AudioContext）');
+            return null;
+          }
+          audioCtx = new Ctx();
+          // 蓝牙断连/切后台导致状态变化：恢复时重启静音保活，下一次手势再自动 resume
+          audioCtx.onstatechange = () => {
+            if (audioCtx.state === 'running') {
+              if (isMusicPlaying) startSilentAudio();
+            } else if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+              stopSilentAudio();
+            }
+          };
         }
-        if (audioCtx && audioCtx.state === 'suspended') {
-          audioCtx.resume();
+        if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
+          try {
+            const resumePromise = audioCtx.resume();
+            if (resumePromise && typeof resumePromise.catch === 'function') {
+              resumePromise.catch((err) => console.warn('[audio] AudioContext.resume() 失败:', err));
+            }
+          } catch (err) {
+            console.warn('[audio] AudioContext.resume() 抛出异常:', err);
+          }
         }
+        return audioCtx;
+      }
+
+      // 1 采样静音缓冲：唤醒音频引擎（不产生任何声音）
+      function playSilentUnlockBuffer(ctx) {
+        try {
+          const buffer = ctx.createBuffer(1, 1, ctx.sampleRate || 22050);
+          const source = ctx.createBufferSource();
+          source.buffer = buffer;
+          source.connect(ctx.destination);
+          source.start(0);
+        } catch (err) {
+          console.warn('[audio] 播放静音解锁缓冲失败:', err);
+        }
+      }
+
+      // 在用户手势内强制 resume，并播放静音缓冲唤醒音频引擎
+      function unlockAudioContext() {
+        return new Promise((resolve) => {
+          const ctx = ensureAudioCtx();
+          if (!ctx) { resolve(null); return; }
+          let resumePromise;
+          try {
+            resumePromise = ctx.state === 'running' ? Promise.resolve() : ctx.resume();
+          } catch (err) {
+            console.error('[audio] AudioContext.resume() 抛出异常:', err);
+            resolve(null);
+            return;
+          }
+          playSilentUnlockBuffer(ctx);
+          Promise.resolve(resumePromise).then(() => {
+            resolve(ctx);
+          }).catch((err) => {
+            console.error('[audio] AudioContext.resume() 被拒绝:', err);
+            resolve(null);
+          });
+        });
       }
 
       function playChime(freq, duration = 0.65, gainPeak = 0.08) {
@@ -1047,9 +1150,10 @@
       }
 
       function startMusic() {
-        ensureAudioCtx();
+        unlockAudioContext();
         if (isMusicPlaying) return;
         isMusicPlaying = true;
+        startSilentAudio();
         musicBtn.classList.add('playing');
         musicIconOn.style.display = 'block';
         musicIconOff.style.display = 'none';
@@ -1059,15 +1163,47 @@
       function stopMusic() {
         isMusicPlaying = false;
         clearTimeout(melodyTimer);
+        stopSilentAudio();
         musicBtn.classList.remove('playing');
         musicIconOn.style.display = 'none';
         musicIconOff.style.display = 'block';
       }
 
+      // 点击右上角音乐开关：立即 resume + 静音 <audio> 播放/暂停同步 + 八音盒首音反馈
       musicBtn.addEventListener('click', () => {
-        if (isMusicPlaying) stopMusic();
-        else startMusic();
+        if (isMusicPlaying) {
+          stopMusic();
+        } else {
+          startMusic(); // 内部 ensureAudioCtx()/resume() + 静音保活 + 立即播放八音盒首音
+        }
       });
+
+      function handleGestureAudioUnlock(e) {
+        if (e && e.target && typeof e.target.closest === 'function' && e.target.closest('#musicBtn')) return;
+        configureAudioSession();
+        if (!audioCtx || audioCtx.state !== 'running') {
+          unlockAudioContext();
+        }
+        if (isMusicPlaying) startSilentAudio();
+      }
+
+      // 首次触摸/点击即解锁音频；持续监听以便蓝牙切换或后台返回后下一次手势自动 resume
+      ['touchstart', 'touchend', 'pointerdown', 'click'].forEach((evtName) => {
+        document.addEventListener(evtName, handleGestureAudioUnlock, { passive: true });
+      });
+
+      // 切后台/蓝牙切换返回：自动尝试恢复音频并重启静音保活
+      function restoreAudioAfterForeground() {
+        configureAudioSession();
+        if (!isMusicPlaying) return;
+        unlockAudioContext().then((ctx) => {
+          if (ctx && isMusicPlaying) startSilentAudio();
+        });
+      }
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) restoreAudioAfterForeground();
+      });
+      window.addEventListener('pageshow', restoreAudioAfterForeground);
 
       // =========================================
       // 3. Stage 1: Gift Box Interaction
