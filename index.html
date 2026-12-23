@@ -982,6 +982,7 @@
       let isMusicPlaying = false;
       let melodyTimer = null;
       let noteIndex = 0;
+      let userMuted = false; // 用户主动点静音后，不再自动开启音乐
 
       const melody = [
         [392.00, 320], [523.25, 320], [523.25, 190], [587.33, 190], [523.25, 190], [493.88, 190],
@@ -1150,6 +1151,7 @@
       }
 
       function startMusic() {
+        userMuted = false;
         unlockAudioContext();
         if (isMusicPlaying) return;
         isMusicPlaying = true;
@@ -1161,6 +1163,7 @@
       }
 
       function stopMusic() {
+        userMuted = true;
         isMusicPlaying = false;
         clearTimeout(melodyTimer);
         stopSilentAudio();
@@ -1178,11 +1181,23 @@
         }
       });
 
+      function startMusicIfNeeded() {
+        if (!isMusicPlaying && !userMuted) {
+          startMusic();
+        } else if (isMusicPlaying) {
+          startSilentAudio();
+        }
+      }
+
       function handleGestureAudioUnlock(e) {
         if (e && e.target && typeof e.target.closest === 'function' && e.target.closest('#musicBtn')) return;
         configureAudioSession();
         if (!audioCtx || audioCtx.state !== 'running') {
-          unlockAudioContext();
+          unlockAudioContext().then((ctx) => {
+            if (ctx && ctx.state === 'running') startMusicIfNeeded();
+          });
+        } else {
+          startMusicIfNeeded();
         }
         if (isMusicPlaying) startSilentAudio();
       }
@@ -1204,6 +1219,15 @@
         if (!document.hidden) restoreAudioAfterForeground();
       });
       window.addEventListener('pageshow', restoreAudioAfterForeground);
+
+      // 打开页面即尝试自动播放；若被浏览器自动播放策略拦截，首次任意触摸/点击会自动开始音乐
+      function tryAutoplayOnLoad() {
+        configureAudioSession();
+        unlockAudioContext().then((ctx) => {
+          if (ctx && ctx.state === 'running') startMusicIfNeeded();
+        });
+      }
+      tryAutoplayOnLoad();
 
       // =========================================
       // 3. Stage 1: Gift Box Interaction
