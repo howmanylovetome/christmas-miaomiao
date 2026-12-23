@@ -393,6 +393,8 @@
       aspect-ratio: 3 / 3.85;
       perspective: 900px;
       -webkit-perspective: 900px;
+      transform-style: preserve-3d;
+      -webkit-transform-style: preserve-3d;
       cursor: pointer;
     }
     .flip-heart-inner {
@@ -405,6 +407,19 @@
     }
     .flip-heart-card.flipped .flip-heart-inner {
       transform: rotateY(180deg);
+      -webkit-transform: rotateY(180deg);
+    }
+    /* iOS WKWebView 兜底：翻转后直接隐藏正面、显示背面，避免 backface-visibility 失效时叠盖 */
+    .flip-heart-card.flipped .flip-front {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      z-index: 0;
+    }
+    .flip-heart-card.flipped .flip-back {
+      opacity: 1;
+      visibility: visible;
+      z-index: 2;
     }
     .flip-face {
       position: absolute;
@@ -423,6 +438,12 @@
     .flip-front {
       background: linear-gradient(155deg, #fff5f7 0%, #ffe4e9 100%);
       border: 1.5px solid rgba(217, 160, 91, 0.45);
+      transform: translateZ(1px);
+      -webkit-transform: translateZ(1px);
+      z-index: 1;
+      opacity: 1;
+      visibility: visible;
+      transition: opacity 0.2s ease 0.25s, visibility 0s linear 0.25s;
     }
     .flip-front::after {
       content: "";
@@ -463,7 +484,12 @@
       background: linear-gradient(160deg, #ffffff 0%, #fff4f6 100%);
       border: 1.5px solid var(--gold);
       color: var(--strawberry-deep);
-      transform: rotateY(180deg);
+      transform: rotateY(180deg) translateZ(1px);
+      -webkit-transform: rotateY(180deg) translateZ(1px);
+      z-index: 2;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.2s ease 0.25s, visibility 0s linear 0.25s;
       font-weight: 700;
       font-size: clamp(20px, 5vw, 24px);
       text-align: center;
@@ -510,6 +536,8 @@
       min-height: 325px;
       perspective: 1200px;
       -webkit-perspective: 1200px;
+      transform-style: preserve-3d;
+      -webkit-transform-style: preserve-3d;
       cursor: pointer;
       margin-bottom: 18px;
     }
@@ -523,6 +551,19 @@
     }
     .letter-scene.flipped .letter-card-inner {
       transform: rotateY(180deg);
+      -webkit-transform: rotateY(180deg);
+    }
+    /* iOS WKWebView 兜底：翻到背面后隐藏正面，避免背透失效导致正面叠盖信件 */
+    .letter-scene.flipped .letter-front {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      z-index: 0;
+    }
+    .letter-scene.flipped .letter-back {
+      opacity: 1;
+      visibility: visible;
+      z-index: 2;
     }
     .letter-face {
       position: absolute;
@@ -536,6 +577,12 @@
     .letter-front {
       background: linear-gradient(165deg, #eef6fc 0%, #fff0f3 60%, #fff8f0 100%);
       border: 1.5px solid rgba(217, 160, 91, 0.45);
+      transform: translateZ(1px);
+      -webkit-transform: translateZ(1px);
+      z-index: 1;
+      opacity: 1;
+      visibility: visible;
+      transition: opacity 0.25s ease 0.4s, visibility 0s linear 0.4s;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -574,7 +621,12 @@
     .letter-back {
       background: linear-gradient(165deg, #fffdf9 0%, #fff5ee 100%);
       border: 1.5px solid rgba(217, 160, 91, 0.55);
-      transform: rotateY(180deg);
+      transform: rotateY(180deg) translateZ(1px);
+      -webkit-transform: rotateY(180deg) translateZ(1px);
+      z-index: 2;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.25s ease 0.4s, visibility 0s linear 0.4s;
       color: var(--ink);
       display: flex;
       flex-direction: column;
